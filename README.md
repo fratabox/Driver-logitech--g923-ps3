@@ -1,65 +1,71 @@
-# G923 PS3 Initializer (v0.1)
+# G923 en PS3 (sin adaptador)
 
-Aplicación de **prueba** para PS3 (PSL1GHT) que despierta un Logitech G923
-(versión Xbox/PC, `046D:C26D`) y registra sus datos en un archivo de texto.
-**No hace andar el volante en los juegos todavía.** Responde una sola pregunta:
-¿puede la PS3 hablar con el G923?
+Proyecto para hacer que un **Logitech G923 Racing Wheel (versión Xbox One/PC)**
+funcione directo en una **PS3 Slim con HEN** (firmware 4.92, HEN 3.4.0 activado
+a mano en cada arranque, webMAN MOD), sin Raspberry Pi ni adaptadores
+comerciales. Juegos objetivo: Gran Turismo 6, F1 2013/2014, GRID 2 y un juego de
+rally.
 
-## Estado honesto
+> Regla del proyecto: se resuelve desde la propia PS3. Si no se puede, se cierra.
 
-- Escrito sin poder compilarlo con el toolchain de PS3 (solo se verificó la
-  sintaxis en una PC y el decodificador con reportes reales de la captura).
-- **No probado en una PS3.** Los puntos más inciertos están marcados abajo.
+## Estado en una tabla
 
-## Qué hace
+| Paso | Estado |
+|---|---|
+| Despertar el volante desde la PS3 (`C26D` -> `C26E`) | **Funciona** |
+| Leer giro, pedales, cruceta y botones en tiempo real | **Funciona** (~158 reportes/s) |
+| Control virtual en la PS3 que sigue al volante (solo mientras la app está abierta) | **Funciona** (etapa 4) |
+| Que los juegos vean ese control | **Bloqueado**: hace falta un plugin en segundo plano |
+| Plugin en segundo plano (`.sprx`) | Compila con herramientas libres, pero la PS3 **no lo ejecutó** (firma "fake") |
+| Fuerza (force feedback) | No empezado |
 
-1. Se registra como driver USB para `046D:C26D` y `046D:C26E`.
-2. Con el volante en `C26D` manda `0F 00 01 01 42` (el mismo comando que G HUB).
-3. El volante se reinicia y reaparece como `C26E` (HID). Abre el endpoint
-   `0x81` y lee los reportes de 11 bytes.
-4. Escribe `/dev_hdd0/tmp/g923_log.txt` con lo que ocurre y con volante,
-   pedales y botones.
+Detalle, evidencias y próximos pasos: [`docs/ESTADO.md`](docs/ESTADO.md).
 
-## Cómo compilar (WSL/Linux)
-
-Necesita el toolchain `ps3dev` y `PSL1GHT` (open source) instalados:
+## Cómo está organizado
 
 ```
-export PS3DEV=/usr/local/ps3dev
-export PSL1GHT=$PS3DEV
-export PATH=$PATH:$PS3DEV/bin:$PS3DEV/ppu/bin
-make pkg
+source/main.c           App de la PS3 (etapas 3 y 4): despierta, lee y crea el control virtual
+source/rsxutil.c        Solo inicializa el video (en esta PS3 no se puede dibujar)
+plugin/                 Plugin de prueba (.sprx) hecho con PS3DK
+tests/videotest/        Prueba de video usada para diagnosticar (ya no hace falta)
+scripts/                Herramientas para entender los logs y las firmas
+docs/                   Todo lo aprendido (protocolo, notas de la PS3, firma de plugins)
+.github/workflows/      build.yml (compila los PKG) y plugin.yml (compila el plugin)
 ```
 
-Genera `g923pkg.pkg`. Si `make` dice que no encuentra `-lusb`, hay que
-reinstalar PSL1GHT con sus librerías (`ppu/sprx/libusb`).
+## Cómo se usa (resumen)
 
-## Cómo probar (PS3 con HEN activado a mano)
+1. En GitHub > Actions, abrir la última corrida verde de **Build PKG** y bajar el
+   artefacto `g923-initializer-pkg`. Instalar `G923Init4.pkg` (el que **no** dice `gnpdrm`)
+   con HEN activado.
+2. Abrir la app con el volante enchufado, mover todo durante 2 minutos (se
+   cierra sola; el botón PS no se ve en esta PS3).
+3. Copiar `/dev_hdd0/tmp/g923_log.txt` a la PC y resumirlo:
 
-1. Activar HEN. Copiar el `.pkg` a un pendrive o a `/dev_hdd0/packages/` por FTP.
-2. Instalarlo desde Package Manager > Install Package Files.
-3. Abrir "G923 PS3 Initializer" desde el XMB. La pantalla queda negra: es normal.
-4. Enchufar el G923 (con su fuente) o dejarlo enchufado. Esperar ~10 s.
-   Mover el volante, los pedales y apretar botones.
-5. Salir con el botón PS. Leer `/dev_hdd0/tmp/g923_log.txt` por FTP (webMAN).
+```
+python3 scripts/analizar_log.py g923_log.txt
+```
 
-## Qué buscar en el log
+## Scripts
 
-| Línea | Significa |
-|-------|-----------|
-| `[wake] attach` | la PS3 detectó el G923 en modo Xbox |
-| `[wake] comando enviado: result=0 bytes=5` | el saludo salió bien |
-| `[wake] detach` | el volante se reinicia (esperado) |
-| `[hid] attach ... C26E` | reapareció como HID |
-| líneas `volante=... Y=... Z=... Rz=...` | los datos llegan |
+| Script | Para qué |
+|---|---|
+| `scripts/analizar_log.py log.txt` | Resume un log de la app: arranque, rangos de giro y pedales, botones vistos, control virtual |
+| `scripts/inspeccionar_self.py a.sprx [b.sprx]` | Muestra (y compara) los datos de firma de un plugin; sirve para ver por qué no carga |
 
-## Puntos inciertos
+Ambos usan solo la biblioteca estándar de Python 3.
 
-- Si la PS3 llama a `probe`/`attach` con el volante ya enchufado al abrir la app.
-- Si un homebrew puede registrar un driver USB para ese ID (PS3xPAD lo hace como plugin).
-- Qué pedal es cada eje (Y/Z/Rz). Los pedales vienen invertidos (reposo 255).
+## Documentación
 
-## Próximas versiones
+- [`docs/ESTADO.md`](docs/ESTADO.md): qué se probó, qué dio cada prueba, decisiones y próximos pasos.
+- [`docs/PROTOCOLO_G923.md`](docs/PROTOCOLO_G923.md): comando de despertar, formato del reporte, mapa de botones y cómo se traduce a un control de PS3.
+- [`docs/PS3_NOTAS.md`](docs/PS3_NOTAS.md): particularidades de PSL1GHT, de esta PS3 y de la compilación en GitHub.
+- [`docs/PLUGIN_FIRMA.md`](docs/PLUGIN_FIRMA.md): cómo probar el plugin y cómo firmarlo.
 
-0.2 pedales y volante calibrados · 0.3 botones/levas · 0.4 mando virtual
-(`ioPadLddRegisterController`) · 0.5 force feedback.
+## Límites de lo hecho
+
+- No se usó el SDK filtrado de Sony ni claves bajadas de internet.
+- La app no puede mostrar nada en pantalla en esta PS3 (los cambios de cuadro
+  de video nunca terminan); todo se ve por el log.
+- Aunque lleguemos a que los juegos vean el volante, sería **como un control
+  común**: giro en 256 pasos y sin fuerza.
